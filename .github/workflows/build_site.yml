@@ -27,7 +27,7 @@ jobs:
     steps:
       # Checkout repository with full history for better caching
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       # Use official Rust toolchain action for better caching and reliability
       - name: Install Rust toolchain
@@ -62,7 +62,7 @@ jobs:
     steps:
       # Checkout repository
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       # Install Rust toolchain with wasm32 target for WebAssembly
       - name: Install Rust toolchain
@@ -81,7 +81,7 @@ jobs:
       - name: Install wasm-pack
         uses: jetli/wasm-pack-action@v0.4.0
 
-      # Build dark mode toggle WASM module
+      # Build locked-entry decryption WASM module
       - name: Build WASM module
         run: wasm-pack build --target web --out-dir web/pkg
 
@@ -115,7 +115,7 @@ jobs:
 
       # Upload artifact for deployment job
       - name: Upload artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: github-pages
           path: github-pages
@@ -129,7 +129,7 @@ jobs:
     steps:
       # Checkout repository
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       # Install Rust toolchain
       - name: Install Rust toolchain
@@ -157,11 +157,11 @@ jobs:
     steps:
       # Download pre-built artifact from build job
       - name: Download site artifact
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: github-pages
 
       # Deploy to GitHub Pages using official action
       - name: Deploy to GitHub Pages
         id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5

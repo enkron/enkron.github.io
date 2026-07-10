@@ -6,7 +6,13 @@
 
 # Static site generator
 
-Rust-based static site generator that converts Markdown to HTML and PDF. Includes CLI for content management and WASM-powered dark mode.
+Rust-based static site generator that converts Markdown to HTML and PDF.
+Includes a CLI for content management and browser-side (WASM) decryption of
+password-protected entries.
+
+Regular pages ship zero JavaScript: the day/night theme follows the OS
+setting via pure CSS (`prefers-color-scheme`), and the WASM module is loaded
+only on pages with encrypted content.
 
 ```mermaid
     flowchart LR;
@@ -87,11 +93,30 @@ Encryption details:
 - Source file: `.md` → `.enc` (encrypted on disk)
 - Browser-side decryption via WASM (no server needed)
 - Locked entries show blurred preview with unlock form
-- Set passphrase: `export ENKRONIO_LOCK_KEY="your-passphrase"`
+- Set passphrase: `export RONIO_LOCK_KEY="your-passphrase"`
+  (interactive no-echo prompt when unset; there is deliberately no CLI flag
+  because flags are visible in the process list)
+- No passphrase is needed to build the site: `.enc` files are embedded as-is
+
+Lockfile tracking:
+- Locking an entry records it in `.ronio-locks` (JSON, gitignored)
+- Tracks entry number, shadow flag, and creation timestamp
+- Metadata only; `.enc` files themselves ARE committed to the repository
+
+### Work period macros
+Markdown sources may embed duration markers that are expanded at build time
+(used by `cv.md`):
+```
+{{work_period: start="2022-12", end="present"}}   -> "2 years, 7 months"
+{{work_period: start="2018-07", end="2021-11"}}   -> "3 years, 4 months"
+{{total_work_period}}                             -> sum of all markers, years only
+```
+`{{total_work_period}}` sums the markers of the current file, or falls back
+to scanning `in/cv.md` when the current file has none.
 
 ### CLI reference
 ```bash
-enkronio [COMMAND]
+ronio [COMMAND]        # no command: build the site
 
 Commands:
   add [OPTIONS] <TITLE>    Add a new blog entry
@@ -101,12 +126,18 @@ Commands:
 
 Options for add:
   --shadow                 Create as shadow entry (private, not listed)
-  -h, --help              Print help
+  -h, --help               Print help
 
 Options for lock:
-  --unlock                 Decrypt .enc file back to .md
-  -h, --help              Print help
+  -u, --unlock             Decrypt .enc file back to .md
+  -h, --help               Print help
+
+Global options:
+  -h, --help               Print help (see subcommand help for details)
+  -V, --version            Print version
 ```
+Run `cargo run --release -- help <COMMAND>` for the long per-command help,
+including environment variables (`RONIO_LOCK_KEY`, `EDITOR`).
 
 ## Project structure
 
@@ -127,11 +158,25 @@ priv/
 
 download/             Generated PDFs
 
-web/pkg/              WASM module for dark mode and decryption
+web/pkg/              WASM module (locked entry decryption only)
 
 404.html              Custom 404 page
-pub/index.html        Directory index stub (redirects)
 ```
+
+Every build also generates directory index stubs so hosting never exposes a
+directory listing:
+- `pub/index.html`, `pub/entries/index.html`: redirect to the junkyard
+- `download/index.html`: redirects to the home page
+- `priv/entries/index.html`: 404-style page (shadow entries stay unlisted)
+
+## Theme
+
+The site has light and dark palettes defined as CSS variables in
+`css/main.css`. The dark palette activates through a single
+`@media (prefers-color-scheme: dark)` block, so pages follow the OS theme
+with no JavaScript, no toggle button, and no flash of the wrong theme on
+load. Matching `<meta name="theme-color">` tags keep the browser chrome in
+sync on mobile.
 
 ## Development
 
@@ -151,10 +196,18 @@ wasm-pack build --target web --out-dir web/pkg
 make clean
 ```
 
+### Smoke test the lock workflow
+```bash
+make test
+```
+Creates a "Test Entry", appends a marker line, and encrypts it with the
+passphrase `test`. Clean up afterwards with `make clean`.
+
 ### Code quality
 ```bash
 cargo check
 cargo clippy
+./pre-ci.sh    # clippy + release build + wasm-pack build + tests (mirrors CI)
 ```
 
 ### Git hooks
@@ -172,6 +225,19 @@ To bypass hook (not recommended):
 ```bash
 git push --no-verify
 ```
+
+### Known improvement backlog
+Larger refactors identified during the 2026-07 code review, deliberately not
+yet applied:
+- Unify the duplicated AES-GCM/Argon2 decryption logic and parameter
+  constants between `src/crypto.rs` (native) and `src/lib.rs` (WASM)
+- Unify the two markdown renderers: pulldown-cmark (build) vs the minimal
+  hand-rolled converter used for browser-decrypted content in `src/lib.rs`
+- Split `Site::build` into discovery/routing/rendering functions
+- Migrate `rand` 0.8 to 0.9 (`thread_rng`/`distributions` are renamed there)
+- Make `lock`/`unlock` atomic: write the output file and fsync before
+  removing the source, so a crash cannot lose both
+- Consider Rust edition 2024
 
 # CI/CD
 Implemented using Gihub workflows feature.

@@ -1,4 +1,5 @@
 #![warn(clippy::all, clippy::pedantic)]
+use anyhow::Context;
 use chrono::{Datelike, Timelike};
 use clap::{Parser, Subcommand};
 use pulldown_cmark::{self, Options, Parser as MdParser};
@@ -20,12 +21,19 @@ const PUBLIC_DIR: &str = "pub";
 const ENTRIES_DIR: &str = "in/entries";
 const SHADOW_ENTRIES_DIR: &str = "in/entries/shadow";
 const JUNKYARD_FILE: &str = "in/junkyard.md";
-const LOCK_KEY_ENV: &str = "ENKRONIO_LOCK_KEY";
-const LOCKFILE_PATH: &str = ".enkronio-locks";
+const LOCK_KEY_ENV: &str = "RONIO_LOCK_KEY";
+const LOCKFILE_PATH: &str = ".ronio-locks";
 
 #[derive(Parser)]
-#[command(name = "enkronio")]
-#[command(about = "Static site generator", long_about = None)]
+#[command(name = "ronio", version)]
+#[command(about = "Static site generator")]
+#[command(long_about = "Static site generator.
+
+Run without a subcommand to build the whole site: markdown sources from in/
+are rendered to HTML (pub/ for public entries, priv/ for shadow entries,
+index.html and cv.html at the repository root) and PDFs are written to
+download/. Encrypted .enc sources are embedded as locked pages that decrypt
+in the browser.")]
 struct Cli {
     #[command(subcommand)]
     command: Option<Commands>,
@@ -33,7 +41,12 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
-    /// Add a new blog entry
+    /// Add a new blog entry and link it in junkyard.md
+    ///
+    /// Creates in/entries/N-title-slug.md (N auto-incremented) and inserts a
+    /// dated link into the "recent posts" section of in/junkyard.md. With
+    /// --shadow the entry goes to in/entries/shadow/ instead (independent
+    /// numbering, published at /priv/entries/N.html, never listed).
     Add {
         /// Title of the new entry
         title: String,
@@ -42,6 +55,13 @@ enum Commands {
         shadow: bool,
     },
     /// Lock (encrypt) or unlock (decrypt) a markdown file
+    #[command(long_about = "Lock (encrypt) or unlock (decrypt) a markdown file.
+
+Encrypts a .md file to .enc (AES-256-GCM + Argon2id) or, with --unlock,
+decrypts an .enc file back to .md; the source file is removed after a
+successful transformation. The passphrase is taken from the
+RONIO_LOCK_KEY environment variable or, when unset, from an interactive
+no-echo prompt.")]
     Lock {
         /// Path to the markdown file to encrypt/decrypt
         path: String,
@@ -49,7 +69,12 @@ enum Commands {
         #[arg(short, long)]
         unlock: bool,
     },
-    /// Edit an existing blog entry
+    /// Edit an existing blog entry in $EDITOR
+    #[command(long_about = "Edit an existing blog entry in $EDITOR.
+
+Opens the entry in $EDITOR (fallback: vim). Encrypted entries are decrypted
+to a temporary file first and re-encrypted with the same passphrase
+(RONIO_LOCK_KEY or prompt) after the editor exits.")]
     Edit {
         /// Entry specifier: "5p" (public), "5s" (shadow), "5" (defaults to public),
         /// or full path to markdown/encrypted file
@@ -82,7 +107,7 @@ fn main() -> Result<(), anyhow::Error> {
 /// Get encryption passphrase from environment variable or interactive prompt.
 ///
 /// Security priorities:
-/// 1. Environment variable `ENKRONIO_LOCK_KEY` (for CI/CD and scripting)
+/// 1. Environment variable `RONIO_LOCK_KEY` (for CI/CD and scripting)
 /// 2. Interactive secure prompt (for manual operations, no echo)
 ///
 /// CLI flags are NOT supported for security reasons (visible in process list).
@@ -180,15 +205,13 @@ fn lock_file(path: &str, unlock: bool) -> Result<(), anyhow::Error> {
         if path.contains("/entries/") {
             let is_shadow = path.contains("/entries/shadow/");
             // Try to extract entry number
-            if let Some(filename) = file_path.file_name() {
-                if let Some(filename_str) = filename.to_str() {
-                    if let Some(dash_pos) = filename_str.find('-') {
-                        if let Ok(entry_num) = filename_str[..dash_pos].parse::<u32>() {
-                            track_locked_entry(entry_num, is_shadow)?;
-                            eprintln!("Tracked in lockfile: entry {entry_num}");
-                        }
-                    }
-                }
+            if let Some(entry_num) = file_path
+                .file_name()
+                .and_then(|f| f.to_str())
+                .and_then(entry_number_from_filename)
+            {
+                track_locked_entry(entry_num, is_shadow)?;
+                eprintln!("Tracked in lockfile: entry {entry_num}");
             }
         }
     }
@@ -244,7 +267,7 @@ struct LockedEntry {
     created: String,
 }
 
-/// Read the lockfile (.enkronio-locks) or return empty default
+/// Read the lockfile (.ronio-locks) or return empty default
 fn read_lockfile() -> Result<Lockfile, anyhow::Error> {
     if !Path::new(LOCKFILE_PATH).exists() {
         return Ok(Lockfile {
@@ -258,7 +281,7 @@ fn read_lockfile() -> Result<Lockfile, anyhow::Error> {
     Ok(lockfile)
 }
 
-/// Write the lockfile (.enkronio-locks)
+/// Write the lockfile (.ronio-locks)
 fn write_lockfile(lockfile: &Lockfile) -> Result<(), anyhow::Error> {
     let content = serde_json::to_string_pretty(lockfile)?;
     fs::write(LOCKFILE_PATH, content)?;
@@ -294,6 +317,15 @@ fn is_entry_locked(entry_number: u32, shadow: bool) -> bool {
     }
 }
 
+/// Parse the leading entry number from a file name like "5-title.md",
+/// "5-title.enc" or "5-title". Returns None when there is no "N-" prefix.
+fn entry_number_from_filename(filename: &str) -> Option<u32> {
+    let name = filename.strip_suffix(".enc").unwrap_or(filename);
+    let name = name.strip_suffix(".md").unwrap_or(name);
+    name.split_once('-')
+        .and_then(|(num, _)| num.parse::<u32>().ok())
+}
+
 /// Find the next entry number by scanning existing entries in specified directory
 fn find_next_entry_number(entries_dir: &str) -> Result<u32, anyhow::Error> {
     // Create directory if it doesn't exist
@@ -304,14 +336,8 @@ fn find_next_entry_number(entries_dir: &str) -> Result<u32, anyhow::Error> {
 
     for entry in entries {
         let entry = entry?;
-        let filename = entry.file_name();
-        let filename_str = filename.to_string_lossy();
-
-        // Parse number from filename like "3-ipv6-local-networking.md" or "5-title.enc"
-        if let Some(dash_pos) = filename_str.find('-') {
-            if let Ok(num) = filename_str[..dash_pos].parse::<u32>() {
-                max_number = max_number.max(num);
-            }
+        if let Some(num) = entry_number_from_filename(&entry.file_name().to_string_lossy()) {
+            max_number = max_number.max(num);
         }
     }
 
@@ -624,7 +650,7 @@ fn create_temp_file_for_edit(entry_num: u32, content: &str) -> Result<PathBuf, a
         .collect();
 
     let temp_dir = std::env::temp_dir();
-    let temp_file = temp_dir.join(format!("enkronio-edit-{entry_num}-{random_suffix}.md"));
+    let temp_file = temp_dir.join(format!("ronio-edit-{entry_num}-{random_suffix}.md"));
 
     fs::write(&temp_file, content)?;
 
@@ -638,14 +664,7 @@ fn extract_entry_number(path: &Path) -> Result<u32, anyhow::Error> {
         .and_then(|f| f.to_str())
         .ok_or_else(|| anyhow::anyhow!("Invalid filename"))?;
 
-    // Remove .enc extension if present
-    let filename_clean = filename.strip_suffix(".enc").unwrap_or(filename);
-    let filename_clean = filename_clean.strip_suffix(".md").unwrap_or(filename_clean);
-
-    // Extract number before first dash
-    filename_clean
-        .find('-')
-        .and_then(|dash_pos| filename_clean[..dash_pos].parse::<u32>().ok())
+    entry_number_from_filename(filename)
         .ok_or_else(|| anyhow::anyhow!("Could not extract entry number from filename"))
 }
 
@@ -688,6 +707,16 @@ fn open_in_editor(file_path: &Path) -> Result<(), anyhow::Error> {
     Ok(())
 }
 
+/// Check whether an entry with the given number (any extension) exists in a directory
+fn entry_exists(entries_dir: &str, number: u32) -> bool {
+    let prefix = format!("{number}-");
+    fs::read_dir(entries_dir).is_ok_and(|entries| {
+        entries
+            .filter_map(Result::ok)
+            .any(|e| e.file_name().to_string_lossy().starts_with(&prefix))
+    })
+}
+
 /// Generate navigation HTML for blog entry pagination
 /// Returns HTML with links to previous/next entries if they exist
 /// For shadow entries, uses /priv/entries/ URL prefix and checks shadow directory
@@ -703,39 +732,10 @@ fn generate_entry_navigation(entry_number: u32, is_shadow: bool) -> String {
         "/pub/entries/"
     };
 
-    let prev_exists = PathBuf::from(entries_dir)
-        .join(format!("{}-", entry_number - 1))
-        .parent()
-        .and_then(|parent| {
-            fs::read_dir(parent).ok().and_then(|entries| {
-                entries
-                    .filter_map(Result::ok)
-                    .find(|e| {
-                        e.file_name()
-                            .to_string_lossy()
-                            .starts_with(&format!("{}-", entry_number - 1))
-                    })
-                    .map(|_| true)
-            })
-        })
-        .unwrap_or(false);
-
-    let next_exists = PathBuf::from(entries_dir)
-        .join(format!("{}-", entry_number + 1))
-        .parent()
-        .and_then(|parent| {
-            fs::read_dir(parent).ok().and_then(|entries| {
-                entries
-                    .filter_map(Result::ok)
-                    .find(|e| {
-                        e.file_name()
-                            .to_string_lossy()
-                            .starts_with(&format!("{}-", entry_number + 1))
-                    })
-                    .map(|_| true)
-            })
-        })
-        .unwrap_or(false);
+    let prev_exists = entry_number
+        .checked_sub(1)
+        .is_some_and(|n| entry_exists(entries_dir, n));
+    let next_exists = entry_exists(entries_dir, entry_number + 1);
 
     let prev_link = if prev_exists {
         format!(
@@ -844,7 +844,7 @@ fn generate_404_html() -> String {
     let mut html = String::new();
     html.push_str(&Layout::header());
     html.push_str(&Layout::body(body));
-    html.push_str(&Layout::footer());
+    html.push_str(&Layout::footer(false));
     html
 }
 
@@ -884,7 +884,7 @@ fn generate_directory_index_html(redirect_to: Option<&str>) -> String {
         let mut html = String::new();
         html.push_str(&Layout::header());
         html.push_str(&Layout::body(body));
-        html.push_str(&Layout::footer());
+        html.push_str(&Layout::footer(false));
         html
     }
 }
@@ -920,33 +920,39 @@ struct Site;
 impl Site {
     fn build() -> Result<(), anyhow::Error> {
         // Collect all files from content directory (.md and .enc only)
-        let all_files = WalkDir::new(CONTENT_DIR)
-            .min_depth(1)
-            .into_iter()
-            .filter(|e| e.as_ref().unwrap().clone().into_path().is_file())
-            .map(|e| {
-                e.unwrap()
-                    .into_path()
-                    .strip_prefix(CONTENT_DIR)
-                    .unwrap()
-                    .to_owned()
-            })
-            .filter(|path| {
-                // Only process .md and .enc files
-                path.extension()
-                    .and_then(|ext| ext.to_str())
-                    .is_some_and(|ext| {
-                        ext.eq_ignore_ascii_case("md") || ext.eq_ignore_ascii_case("enc")
-                    })
-            })
-            .collect::<Vec<_>>();
+        let mut all_files = Vec::new();
+        for entry in WalkDir::new(CONTENT_DIR).min_depth(1) {
+            let entry = entry.with_context(|| format!("failed to walk {CONTENT_DIR}"))?;
+            if !entry.file_type().is_file() {
+                continue;
+            }
+
+            let path = entry
+                .into_path()
+                .strip_prefix(CONTENT_DIR)
+                .expect("walked paths start with the content dir")
+                .to_owned();
+
+            // Only process .md and .enc files
+            let is_content = path
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .is_some_and(|ext| {
+                    ext.eq_ignore_ascii_case("md") || ext.eq_ignore_ascii_case("enc")
+                });
+            if is_content {
+                all_files.push(path);
+            }
+        }
 
         fs::create_dir_all(PathBuf::from(PUBLIC_DIR).join("entries"))?;
         fs::create_dir_all("priv/entries")?;
 
         for mdfile in &all_files {
             let file_path = PathBuf::from(CONTENT_DIR).join(mdfile);
-            let filename = mdfile.to_str().unwrap();
+            let filename = mdfile
+                .to_str()
+                .with_context(|| format!("non-UTF-8 path: {}", mdfile.display()))?;
 
             // Check if this is an encrypted file (.enc)
             let is_locked = mdfile
@@ -975,17 +981,10 @@ impl Site {
             let is_shadow = filename.contains("entries/shadow/");
 
             // Extract entry number if this is an entry file
-            let entry_num: Option<u32> =
-                mdfile
-                    .file_name()
-                    .and_then(|f| f.to_str())
-                    .and_then(|fname| {
-                        // Remove .enc extension if present for parsing
-                        let fname_clean = fname.strip_suffix(".enc").unwrap_or(fname);
-                        fname_clean
-                            .find('-')
-                            .and_then(|dash_pos| fname_clean[..dash_pos].parse::<u32>().ok())
-                    });
+            let entry_num: Option<u32> = mdfile
+                .file_name()
+                .and_then(|f| f.to_str())
+                .and_then(entry_number_from_filename);
 
             // Generate HTML body
             let body = if is_locked {
@@ -993,8 +992,16 @@ impl Site {
                 let encrypted_b64 = crypto::to_base64(encrypted_bytes.as_ref().unwrap());
                 generate_locked_stub_from_encrypted(&encrypted_b64)
             } else {
-                // For regular entries: normal markdown to HTML
-                let parser = MdParser::new_ext(&md, Options::all());
+                // For regular entries: normal markdown to HTML.
+                // Explicit extension set (the 0.9-era Options::all()) so that
+                // future pulldown-cmark extensions do not change output silently.
+                let options = Options::ENABLE_TABLES
+                    | Options::ENABLE_FOOTNOTES
+                    | Options::ENABLE_STRIKETHROUGH
+                    | Options::ENABLE_TASKLISTS
+                    | Options::ENABLE_SMART_PUNCTUATION
+                    | Options::ENABLE_HEADING_ATTRIBUTES;
+                let parser = MdParser::new_ext(&md, options);
                 let mut body = String::new();
                 pulldown_cmark::html::push_html(&mut body, parser);
 
@@ -1007,19 +1014,18 @@ impl Site {
                 body
             };
 
-            // Wrap in layout
+            // Wrap in layout; only locked pages need the decryption WASM module
             let mut html = String::new();
             html.push_str(&Layout::header());
             html.push_str(Layout::body(&body).as_str());
-            html.push_str(&Layout::footer());
+            html.push_str(&Layout::footer(is_locked));
 
             // Determine output file path
-            let mut htmlfile = if let Some("index.md" | "cv.md") = mdfile.to_str() {
+            let mut htmlfile = if let "index.md" | "cv.md" = filename {
                 PathBuf::from(mdfile)
             } else {
-                let mdfile_str = mdfile.to_str().unwrap();
                 // Remove .enc extension for path calculation
-                let mdfile_clean = mdfile_str.strip_suffix(".enc").unwrap_or(mdfile_str);
+                let mdfile_clean = filename.strip_suffix(".enc").unwrap_or(filename);
 
                 if mdfile_clean.contains("entries/shadow/") {
                     // Shadow entry: write to priv/entries/N.html

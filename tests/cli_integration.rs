@@ -153,10 +153,11 @@ fn test_entry_html_generation() {
     assert!(entry3.exists(), "Entry 3 HTML not generated");
 }
 
-/// Tests that generated HTML includes theme toggle button.
-/// Verifies WASM module integration and theme UI elements.
+/// Tests that regular pages ship no JavaScript and no theme toggle.
+/// The theme follows the system preference via CSS only, and the WASM
+/// decryption module is loaded solely on locked entry pages.
 #[test]
-fn test_theme_toggle_in_html() {
+fn test_no_js_on_regular_pages() {
     // Ensure site is built
     Command::new("cargo")
         .args(["run", "--release"])
@@ -164,9 +165,15 @@ fn test_theme_toggle_in_html() {
         .expect("Failed to build site");
 
     let index_content = fs::read_to_string("index.html").expect("Failed to read index.html");
-    assert!(index_content.contains("theme-toggle"));
-    assert!(index_content.contains("theme-icon"));
-    assert!(index_content.contains("/web/pkg/enkronio.js"));
+    assert!(!index_content.contains("theme-toggle"));
+    assert!(!index_content.contains("<script"));
+    assert!(!index_content.contains("/web/pkg/ronio.js"));
+    // Day/night theming is delegated to the browser via theme-color metas
+    assert!(index_content.contains("(prefers-color-scheme: dark)"));
+    // Passive sun/moon indicator is present (CSS decides which icon shows)
+    assert!(index_content.contains("theme-indicator"));
+    assert!(index_content.contains("theme-icon-light"));
+    assert!(index_content.contains("theme-icon-dark"));
 }
 
 /// Tests that CSS files have cache-busting query strings.

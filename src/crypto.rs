@@ -15,7 +15,6 @@
 //! - Argon2id key derivation (resistant to GPU/ASIC attacks)
 //! - Random salt per encryption (prevents rainbow table attacks)
 //! - Random nonce per encryption (semantic security)
-//! - Secure passphrase handling with zeroize
 
 use aes_gcm::{
     aead::{Aead, KeyInit, OsRng},

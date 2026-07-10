@@ -6,14 +6,13 @@ site:
 	@wasm-pack build --target web --out-dir web/pkg && \
 		cargo r --release && python3 -m http.server 8080
 
-ENKRONIO_LOCK_KEY := "test"
+RONIO_LOCK_KEY := test
 .PHONY: test
 test:
 	@cargo r -q -- add "Test Entry" && \
-	export ENKRONIO_LOCK_KEY=$(ENKRONIO_LOCK_KEY) \
 	file=$$(ls in/entries/*-test-entry.md | head -n1) && \
 	[ -n "$$file" ] && echo "##test>" >> "$$file" && \
-	cargo r -q -- lock "$$file"
+	RONIO_LOCK_KEY=$(RONIO_LOCK_KEY) cargo r -q -- lock "$$file"
 
 .PHONY: clean
 clean:

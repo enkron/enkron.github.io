@@ -3,6 +3,13 @@ use chrono::{Datelike, NaiveDate};
 use regex::Regex;
 use std::convert::TryFrom;
 use std::fs;
+use std::sync::LazyLock;
+
+/// Matches `{{work_period: start="YYYY-MM", end="YYYY-MM|present"}}` markers.
+static WORK_PERIOD_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"\{\{work_period:\s*start="([^"]+)",?\s*end="([^"]+)"\}\}"#)
+        .expect("Invalid regex")
+});
 
 /// Processes work period markers in markdown and replaces them with calculated durations.
 ///
@@ -21,10 +28,7 @@ pub fn process(markdown: &str) -> String {
     let mut durations = Vec::new();
 
     // First pass: replace individual work_period markers and collect durations
-    let re = Regex::new(r#"\{\{work_period:\s*start="([^"]+)",?\s*end="([^"]+)"\}\}"#)
-        .expect("Invalid regex");
-
-    let after_work_periods = re
+    let after_work_periods = WORK_PERIOD_RE
         .replace_all(markdown, |caps: &regex::Captures| {
             let start = &caps[1];
             let end = &caps[2];
@@ -63,10 +67,7 @@ fn extract_durations_from_cv() -> Vec<(i32, i32)> {
     match fs::read_to_string(cv_path) {
         Ok(cv_content) => {
             let mut durations = Vec::new();
-            let re = Regex::new(r#"\{\{work_period:\s*start="([^"]+)",?\s*end="([^"]+)"\}\}"#)
-                .expect("Invalid regex");
-
-            for caps in re.captures_iter(&cv_content) {
+            for caps in WORK_PERIOD_RE.captures_iter(&cv_content) {
                 let start = &caps[1];
                 let end = &caps[2];
 
@@ -122,28 +123,16 @@ fn parse_year_month(date_str: &str) -> Result<NaiveDate, Box<dyn std::error::Err
         .ok_or_else(|| format!("Invalid date: {date_str}").into())
 }
 
-/// Calculates years and months between two dates.
+/// Calculates years and months between two dates, counting BOTH the start
+/// and end month inclusively (LinkedIn-style): Nov 2021 - Oct 2022 is
+/// 12 months, i.e. "1 year". Days of month are ignored.
 fn months_between(start: NaiveDate, end: NaiveDate) -> (i32, i32) {
-    let mut years = end.year() - start.year();
     let end_month = i32::try_from(end.month()).expect("month fits in i32");
     let start_month = i32::try_from(start.month()).expect("month fits in i32");
-    let mut months = end_month - start_month;
 
-    if months < 0 {
-        years -= 1;
-        months += 12;
-    }
+    let total_months = ((end.year() - start.year()) * 12 + end_month - start_month + 1).max(0);
 
-    // Adjust for day of month (if end day < start day, subtract one month)
-    if end.day() < start.day() {
-        months -= 1;
-        if months < 0 {
-            years -= 1;
-            months += 12;
-        }
-    }
-
-    (years, months)
+    (total_months / 12, total_months % 12)
 }
 
 /// Formats duration as "X years, Y months" with proper singular/plural handling.
@@ -186,11 +175,25 @@ mod tests {
 
     #[test]
     fn test_months_between() {
+        // Inclusive counting: Dec 2022 through Oct 2025 spans 35 months
         let start = NaiveDate::from_ymd_opt(2022, 12, 1).unwrap();
         let end = NaiveDate::from_ymd_opt(2025, 10, 1).unwrap();
         let (years, months) = months_between(start, end);
         assert_eq!(years, 2);
-        assert_eq!(months, 10);
+        assert_eq!(months, 11);
+    }
+
+    #[test]
+    fn test_months_between_matches_linkedin() {
+        // Nov 2021 - Oct 2022 counts both boundary months: 1 year exactly
+        let start = NaiveDate::from_ymd_opt(2021, 11, 1).unwrap();
+        let end = NaiveDate::from_ymd_opt(2022, 10, 1).unwrap();
+        assert_eq!(months_between(start, end), (1, 0));
+
+        // A single month counts as 1 month
+        let start = NaiveDate::from_ymd_opt(2024, 3, 1).unwrap();
+        let end = NaiveDate::from_ymd_opt(2024, 3, 1).unwrap();
+        assert_eq!(months_between(start, end), (0, 1));
     }
 
     #[test]
@@ -208,7 +211,7 @@ mod tests {
     fn test_process() {
         let input = r#"Started {{work_period: start="2022-12", end="2023-03"}} ago"#;
         let output = process(input);
-        assert_eq!(output, "Started 3 months ago");
+        assert_eq!(output, "Started 4 months ago");
     }
 
     #[test]
@@ -238,7 +241,7 @@ Exp 2: {{work_period: start="2020-01", end="2020-07"}}
 Total: {{total_work_period}}
 "#;
         let output = process(input);
-        // 3 months + 6 months = 9 months, rounds up to 1 year
+        // 4 months + 7 months = 11 months, rounds up to 1 year
         assert!(output.contains("Total: 1 year"));
     }
 }

@@ -13,7 +13,7 @@ pub struct Layout;
 impl Layout {
     pub fn header() -> String {
         format!(
-            r#"
+            r##"
         <!DOCTYPE html>
         <html lang="en-US">
 
@@ -27,26 +27,28 @@ impl Layout {
             <link rel="icon" type="image/png" sizes="32x32" href="/favicon/favicon-32x32.png">
             <link rel="icon" type="image/png" sizes="16x16" href="/favicon/favicon-16x16.png">
             <link rel="manifest" href="/favicon/site.webmanifest">
-            <link rel="mask-icon" href="/favicon/safari-pinned-tab.svg" color="\#5bbad5">
+            <link rel="mask-icon" href="/favicon/safari-pinned-tab.svg" color="#5bbad5">
             <link rel="shortcut icon" href="/favicon/favicon.ico">
-            <meta name="msapplication-TileColor" content="\#da532c">
+            <meta name="msapplication-TileColor" content="#da532c">
             <meta name="msapplication-config" content="/favicon/browserconfig.xml">
-            <meta name="theme-color" content="\#ffffff">
+            <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+            <meta name="theme-color" content="#1a1a1a" media="(prefers-color-scheme: dark)">
             <nav role="navigation" class="navigation">
                 <a href="/">
                     <img class="logo" src="/favicon/favicon-32x32.png" alt="-__-"/>
                 </a>
-                <button class="theme-toggle" id="theme-toggle" aria-label="Toggle dark mode">
-                    <span id="theme-icon">✸</span>
-                </button>
+                <span class="theme-indicator" aria-hidden="true">
+                    <span class="theme-icon-light">✸</span>
+                    <span class="theme-icon-dark">☽</span>
+                </span>
                 <ul>
                     <li><a href="/pub/junkyard.html">junkyard</a></li>
                     <li><a href="/cv.html">cv</a></li>
                 </ul>
             </nav>
-        </head>"#,
-            main_hash = &*MAIN_CSS_HASH,
-            hack_hash = &*HACK_CSS_HASH
+        </head>"##,
+            main_hash = *MAIN_CSS_HASH,
+            hack_hash = *HACK_CSS_HASH
         )
     }
 
@@ -63,7 +65,10 @@ impl Layout {
         )
     }
 
-    pub fn footer() -> String {
+    /// Renders the closing part of a page. The WASM module only serves
+    /// browser-side decryption of locked entries, so its loader is emitted
+    /// only when `needs_wasm` is true; regular pages ship no JavaScript.
+    pub fn footer(needs_wasm: bool) -> String {
         let github_run_id = match std::env::var("GITHUB_RUN_NUMBER") {
             Ok(v) => v,
             Err(_) => "no GITHUB_RUN_NUMBER variable is found".into(),
@@ -74,6 +79,16 @@ impl Layout {
             Err(_) => "no GITHUB_SHA variable is found".into(),
         };
 
+        let wasm_loader = if needs_wasm {
+            r#"
+            <script type="module">
+                import init from '/web/pkg/ronio.js';
+                init();
+            </script>"#
+        } else {
+            ""
+        };
+
         format!(
             r#"
             <footer>
@@ -82,15 +97,12 @@ impl Layout {
                     <p>updated: {}</p>
                 </div>
             </footer>
-            </div>
-            <script type="module">
-                import init from '/web/pkg/enkronio.js';
-                init();
-            </script>
+            </div>{}
             </html>"#,
             github_run_id,
             github_sha,
             chrono::offset::Utc::now(),
+            wasm_loader,
         )
     }
 }

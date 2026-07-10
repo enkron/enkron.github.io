@@ -15,4 +15,4 @@ download/
 web/pkg/
 
 # Encryption lockfile (tracks encrypted entries)
-.enkronio-locks
+.ronio-locks

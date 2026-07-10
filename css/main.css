@@ -1,4 +1,5 @@
 :root {
+    color-scheme: light dark;
     --bg-primary: #ffffff;
     --text-primary: #000000;
     --nav-bg: #4682b4;
@@ -18,24 +19,52 @@
     --lock-status-text: #004aad;
 }
 
-[data-theme="dark"] {
-    --bg-primary: #1a1a1a;
-    --text-primary: #e0e0e0;
-    --nav-bg: #2d4a5c;
-    --nav-text: #e0e0e0;
-    --nav-hover: #1f3440;
-    --link-color: #6ba3ff;
-    --footer-bg: #2d4a5c;
-    --footer-text: #e0e0e0;
-    --lock-banner-bg: #2a2416;
-    --lock-banner-border: #8b7500;
-    --lock-input-border: #555555;
-    --lock-button-bg: #2d4a5c;
-    --lock-button-hover: #1f3440;
-    --lock-error-bg: #3a1a1a;
-    --lock-error-text: #ff6b6b;
-    --lock-status-bg: #1a2a2f;
-    --lock-status-text: #6ba3ff;
+/* Passive day/night indicator in the navigation bar: shows the sun in
+   light mode and the moon in dark mode. Purely informational (the theme
+   follows the OS setting); switched by the media query below, no JS. */
+.theme-indicator {
+    color: var(--nav-text);
+    font-family: Hack, monospace;
+    font-size: 18px;
+    padding: 1rem;
+    float: right;
+    margin-top: 5px;
+    margin-right: 10px;
+    user-select: none;
+}
+
+.theme-icon-dark {
+    display: none;
+}
+
+@media (prefers-color-scheme: dark) {
+    .theme-icon-light {
+        display: none;
+    }
+
+    .theme-icon-dark {
+        display: inline;
+    }
+
+    :root {
+        --bg-primary: #1a1a1a;
+        --text-primary: #e0e0e0;
+        --nav-bg: #2d4a5c;
+        --nav-text: #e0e0e0;
+        --nav-hover: #1f3440;
+        --link-color: #6ba3ff;
+        --footer-bg: #2d4a5c;
+        --footer-text: #e0e0e0;
+        --lock-banner-bg: #2a2416;
+        --lock-banner-border: #8b7500;
+        --lock-input-border: #555555;
+        --lock-button-bg: #2d4a5c;
+        --lock-button-hover: #1f3440;
+        --lock-error-bg: #3a1a1a;
+        --lock-error-text: #ff6b6b;
+        --lock-status-bg: #1a2a2f;
+        --lock-status-text: #6ba3ff;
+    }
 }
 
 #page-container {
@@ -202,25 +231,6 @@ nav {
 #content-wrap table th:last-child,
 #content-wrap table td:last-child {
     text-align: right;
-}
-
-.theme-toggle {
-    background: transparent;
-    border: none;
-    color: var(--nav-text);
-    cursor: pointer;
-    font-family: Hack, monospace;
-    font-size: 18px;
-    padding: 1rem;
-    transition: background 0.3s ease-in-out;
-    float: right;
-    margin-top: 5px;
-    margin-right: 10px;
-    border-radius: 8px;
-}
-
-.theme-toggle:hover {
-    background: var(--nav-hover);
 }
 
 .entry-timestamp {

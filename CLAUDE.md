@@ -60,6 +60,18 @@ cargo run --release -- add --shadow "Private Notes"
 # Accessible: https://enkron.org/priv/entries/1.html
 ```
 
+### Edit a blog entry
+```bash
+cargo run --release -- edit 5      # public entry 5 (same as "5p")
+cargo run --release -- edit 5s     # shadow entry 5
+cargo run --release -- edit in/entries/5-title.md   # by path
+```
+Opens the entry in `$EDITOR` (fallback: `vim`). When both `.enc` and `.md`
+exist for a number, the `.enc` file is preferred. Encrypted entries are
+decrypted to a temporary file (removed automatically afterwards) and
+re-encrypted with the same passphrase (`RONIO_LOCK_KEY` or interactive
+prompt, single attempt) once the editor exits.
+
 ### Encrypt a blog entry (password-protected)
 ```bash
 # Step 1: Create entry normally
@@ -85,7 +97,7 @@ Encrypts an existing markdown file using AES-256-GCM and stores it as `.enc` fil
 - NOT compatible with `gpg` command-line tool (uses RustCrypto instead)
 
 **Passphrase management:**
-- Environment variable: `export ENKRONIO_LOCK_KEY="your-passphrase"`
+- Environment variable: `export RONIO_LOCK_KEY="your-passphrase"`
 - Interactive prompt: Will prompt securely if env var not set
 - CLI flag NOT supported (insecure, visible in process list)
 - Same passphrase used for all locked entries (global passphrase model)
@@ -93,7 +105,7 @@ Encrypts an existing markdown file using AES-256-GCM and stores it as `.enc` fil
 **Example:**
 ```bash
 # Set passphrase via environment variable
-export ENKRONIO_LOCK_KEY="my-secure-passphrase-16-chars"
+export RONIO_LOCK_KEY="my-secure-passphrase-16-chars"
 
 # Create and encrypt a regular entry
 cargo run --release -- add "Private Research"
@@ -130,7 +142,7 @@ cargo run --release -- lock --unlock in/entries/shadow/2-title.enc
 ```
 
 **Lockfile tracking:**
-- File: `.enkronio-locks` (JSON format, gitignored)
+- File: `.ronio-locks` (JSON format, gitignored)
 - Tracks which entries are encrypted (number, shadow flag, timestamp)
 - Used by build system to identify locked entries
 - DO NOT commit to repository (contains metadata about encrypted entries)
@@ -152,13 +164,15 @@ Builds the WASM module, generates the site, and starts a local HTTP server on po
 ```bash
 wasm-pack build --target web --out-dir web/pkg
 ```
-Builds the dark mode WASM module to `web/pkg/`.
+Builds the locked-entry decryption WASM module to `web/pkg/`. The module is
+loaded only on pages generated from `.enc` sources; regular pages ship no
+JavaScript.
 
 ### Clean generated files
 ```bash
 make clean
 ```
-Removes `pub/`, `download/`, `index.html`, and `cv.html`.
+Removes `pub/`, `priv/`, `download/`, `index.html`, `cv.html`, and `404.html`.
 
 ### Check code
 ```bash
@@ -215,43 +229,44 @@ hooks/
 ### Module Structure
 
 **`src/main.rs`**: Entry point, CLI, and HTML generation
-- **CLI structure**: Uses `clap` derive API with optional subcommand
+- **CLI structure**: Uses `clap` derive API with optional subcommand (`-V/--version` supported)
   - No args: runs `Site::build()` (default behavior)
   - `add <TITLE>`: runs `add_entry()` to create new blog entry
   - `add --shadow <TITLE>`: creates private entry in shadow directory
   - `lock <PATH>`: encrypts existing markdown file (.md → .enc)
-  - `lock --unlock <PATH>`: decrypts encrypted file (.enc → .md)
+  - `lock --unlock <PATH>` (short: `-u`): decrypts encrypted file (.enc → .md)
+  - `edit <TARGET>`: opens entry in `$EDITOR` (fallback vim); target is `5p` (public), `5s` (shadow), `5` (public default), or a file path; encrypted entries are decrypted to a temp file and re-encrypted after editing
 - `Site::build()`: Main build pipeline that processes all Markdown files (.md and .enc only), handles shadow entry routing, embeds encrypted entries as-is (no decryption needed)
 - `Site::export()`: PDF generation for specific files
 - `add_entry(title, shadow)`: Creates new entry file with template, conditionally updates junkyard based on shadow flag
 - `lock_file(path, unlock)`: Encrypts (.md → .enc) or decrypts (.enc → .md) existing file, removes original
-- `get_passphrase(prompt_message)`: Gets passphrase from ENKRONIO_LOCK_KEY env var or secure interactive prompt
+- `get_passphrase(prompt_message)`: Gets passphrase from RONIO_LOCK_KEY env var or secure interactive prompt
 - `generate_locked_stub_from_encrypted(encrypted_b64)`: Creates locked HTML interface with embedded encrypted content for browser decryption (no passphrase needed at build time)
 - `find_next_entry_number(dir)`: Scans specified directory for highest N in `N-*.md` or `N-*.enc` pattern
 - `generate_entry_filename()`: Converts title to slug (lowercase, dashes for spaces/special chars)
 - `create_entry_file()`: Writes entry template with title and timestamp
 - `update_junkyard()`: Inserts new entry link after "## recent posts" header in `junkyard.md`
-- `generate_entry_navigation(entry_num, is_shadow)`: Generates prev/next navigation with appropriate URL prefix
+- `generate_entry_navigation(entry_num, is_shadow)`: Generates prev/next navigation with appropriate URL prefix (uses `entry_exists()` helper)
+- `entry_number_from_filename(filename)`: Shared parser for the leading `N-` prefix (handles `.md` and `.enc`)
+- `handle_edit(target)`, `parse_target()`, `resolve_entry()`: Edit command implementation; `handle_edit_locked_file()` decrypts to a temp file (cleaned up via `TempFileGuard` RAII) and re-encrypts on editor exit
 - `month_to_roman()`: Converts 1-12 to Roman numerals (I-XII) for date formatting
 - `track_locked_entry()`, `read_lockfile()`, `write_lockfile()`, `is_entry_locked()`: Lockfile management for tracking encrypted entries
-- Uses constants: `CONTENT_DIR = "in"`, `PUBLIC_DIR = "pub"`, `DOWNLOAD_DIR = "download"`, `ENTRIES_DIR = "in/entries"`, `SHADOW_ENTRIES_DIR = "in/entries/shadow"`, `JUNKYARD_FILE = "in/junkyard.md"`, `LOCK_KEY_ENV = "ENKRONIO_LOCK_KEY"`, `LOCKFILE_PATH = ".enkronio-locks"`
+- Uses constants: `CONTENT_DIR = "in"`, `PUBLIC_DIR = "pub"`, `DOWNLOAD_DIR = "download"`, `ENTRIES_DIR = "in/entries"`, `SHADOW_ENTRIES_DIR = "in/entries/shadow"`, `JUNKYARD_FILE = "in/junkyard.md"`, `LOCK_KEY_ENV = "RONIO_LOCK_KEY"`, `LOCKFILE_PATH = ".ronio-locks"`
 
 **`src/rend.rs`**: HTML layout templates
-- `Layout::header()`: Navigation, meta tags, CSS links with cache-busting hashes, dark mode toggle button
+- `Layout::header()`: Navigation, meta tags (including paired `theme-color` metas for light/dark), CSS links with cache-busting hashes
 - `Layout::body()`: Content wrapper
-- `Layout::footer()`: Build metadata (GitHub Actions env vars: `GITHUB_RUN_NUMBER`, `GITHUB_SHA`), timestamp, and WASM module loader
-- CSS cache-busting: Computes SHA256 hashes of `css/main.css` and `web/hack.css` at compile time using `once_cell::Lazy` and embeds them as query strings
+- `Layout::footer(needs_wasm)`: Build metadata (GitHub Actions env vars: `GITHUB_RUN_NUMBER`, `GITHUB_SHA`), timestamp; emits the WASM module loader only when `needs_wasm` is true (locked entry pages)
+- CSS cache-busting: Computes SHA256 hashes of `css/main.css` and `web/hack.css` at compile time using `std::sync::LazyLock` and embeds them as query strings
 
-**`src/lib.rs`**: WASM module for dark mode and browser-side decryption
-- `main()`: Initializes theme and locked entry UI on page load
-- `toggle_theme()`: Switches between light and dark themes
-- `init_theme()`: Sets up theme state and event listeners for toggle button
+**`src/lib.rs`**: WASM module for browser-side decryption of locked entries
+- `main()`: Initializes locked entry UI on page load (no-op on pages without one)
 - `init_locked_entry()`: Sets up decryption UI if page has locked entry
 - `handle_decrypt()`: Handles decrypt button click, validates passphrase, decrypts content
 - `decrypt_content()`: AES-256-GCM + Argon2id decryption (matches src/crypto.rs)
 - `markdown_to_html()`: Simple markdown parser for decrypted content
 - `process_inline_html()`: Allows safe HTML tags (span, strong, em, code) while escaping others
-- Compiled to WebAssembly and loaded as ES6 module in footer
+- Compiled to WebAssembly and loaded as ES6 module in the footer of locked entry pages only; regular pages ship no JavaScript
 
 **`src/crypto.rs`**: Encryption/decryption module for locked entries
 - `encrypt(plaintext, passphrase)`: Encrypts content with AES-256-GCM + Argon2id
@@ -270,15 +285,14 @@ hooks/
 - Page dimensions: A4-like (595 x 842 points) with configurable margins
 
 ### Key Dependencies
-- `pulldown-cmark`: Markdown parsing (both HTML and PDF generation)
+- `pulldown-cmark` (0.13): Markdown parsing (both HTML and PDF generation); HTML rendering uses an explicit extension set equivalent to the 0.9-era `Options::all()` so new upstream extensions do not change output silently
 - `walkdir`: Recursive directory traversal
 - `chrono`: Timestamp generation (footer, blog entry dates) and `Datelike` trait for date components
 - `clap`: CLI argument parsing with derive API for subcommands
-- `once_cell`: Lazy static initialization for CSS hashes
-- `sha2`: SHA256 hashing for cache-busting
+- `sha2`: SHA256 hashing for cache-busting (lazy statics via `std::sync::LazyLock`, no once_cell)
 - `anyhow`: Error handling
-- `wasm-bindgen`: Rust-WASM interop for dark mode toggle
-- `web-sys`: Web API bindings for DOM manipulation, localStorage, and media queries
+- `wasm-bindgen`: Rust-WASM interop for the decryption module
+- `web-sys`: Web API bindings for DOM manipulation on locked entry pages
 
 ### File Naming Logic
 - `index.md` and `cv.md` → root directory as `index.html` and `cv.html`
@@ -299,42 +313,27 @@ hooks/
 - `in/entries/shadow/1-private-notes.md` → `priv/entries/1.html` (accessible at `/priv/entries/1.html`)
 - Manual renumbering: possible but requires updating `junkyard.md` links manually for regular entries
 
-## Dark Mode Feature
+## Theme (Day/Night)
 
-The site includes a three-state theme system implemented in WebAssembly:
-
-**Theme States**:
-- **Light** (✸): Force light theme
-- **Dark** (☽): Force dark theme
-- **Auto** (◐): Follow system preference (default)
+The site theme follows the OS setting via pure CSS; there is no toggle
+button, no JavaScript, and no persisted preference.
 
 **CSS Variables** (`css/main.css`):
-- `:root` defines light theme colors
-- `[data-theme="dark"]` defines dark theme colors
-- All color values use CSS variables for seamless theme switching
+- `:root` defines the light palette (plus `color-scheme: light dark` so
+  native form controls follow the scheme)
+- `@media (prefers-color-scheme: dark)` overrides the same variables with
+  the dark palette
+- All colors are consumed through CSS variables, so pages restyle without
+  any DOM attribute
 
-**WASM Module** (`src/lib.rs`):
-- `ThemePreference` enum: Light | Dark | Auto
-- Loads preference from `localStorage` key `"theme-preference"` (defaults to Auto)
-- Auto mode: queries `prefers-color-scheme` media feature via `window.matchMedia()`
-- Real-time system theme tracking: event listener on media query updates theme when OS theme changes
-- Toggle button cycles: Light → Dark → Auto → Light
-- Icon updates to reflect current preference (not actual theme)
-- Applies theme on page load (before first paint to prevent flash)
-- Preference persists across sessions
+**Browser chrome sync** (`src/rend.rs`): two `<meta name="theme-color">`
+tags with `media="(prefers-color-scheme: light|dark)"` keep mobile browser
+UI matching the page background.
 
-**System Theme Detection**:
-- Uses `MediaQueryList` from `web-sys` to detect OS theme
-- `is_system_dark_mode()`: checks `(prefers-color-scheme: dark)` match status
-- `setup_system_theme_listener()`: registers callback for OS theme changes
-- Only applies system theme when preference is Auto
-
-**Benefits of WASM approach**:
-- Type-safe Rust code compiled to efficient WASM binary (~20KB)
-- No runtime JavaScript parsing overhead
-- Near-native performance
-- Shared codebase with main site generator
-- OS-level theme integration with opt-out capability
+**Why CSS-only**: the browser applies media queries before first paint, so
+there is no flash of the wrong theme, and regular pages ship zero
+JavaScript. The previous three-state (light/dark/auto) WASM implementation
+was removed in favor of this.
 
 ## CI/CD
 
@@ -344,7 +343,11 @@ GitHub Actions workflow (`.github/workflows/build_site.yml`):
 3. Builds and runs site generator: `cargo run --release`
 4. Archives and deploys to GitHub Pages (includes `web/pkg/` directory)
 
-The workflow runs on pushes to `main` and includes three jobs: `build`, `test` (stub), and `deploy`.
+The workflow runs on pushes to `main` (and `workflow_dispatch`) and includes
+four jobs: `lint` (rustfmt + clippy with `-D warnings`), `build`, `test`
+(`cargo test --release --all-features`), and `deploy` (needs build + test).
 
-**Note**: The CI workflow must install `wasm-pack` and build the WASM module before running the site generator.
-- to memorize
+**Note**: The CI workflow must install `wasm-pack` and build the WASM module
+before running the site generator. The `lint` job runs
+`cargo update --locked --workspace`, so `Cargo.lock` must be regenerated in
+the same commit whenever `Cargo.toml` changes.

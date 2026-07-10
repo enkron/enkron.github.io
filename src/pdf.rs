@@ -2,7 +2,7 @@
 use std::fmt::Write;
 use std::io::Write as IoWrite;
 
-use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag};
+use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 
 const PAGE_WIDTH: f32 = 595.0;
 const PAGE_HEIGHT: f32 = 842.0;
@@ -839,7 +839,7 @@ impl MarkdownParser {
     fn handle_event(&mut self, event: Event<'_>) {
         match event {
             Event::Start(tag) => self.handle_start_tag(&tag),
-            Event::End(tag) => self.handle_end_tag(&tag),
+            Event::End(tag) => self.handle_end_tag(tag),
             Event::Text(text) => push_text(&mut self.inline_stack, text.as_ref()),
             Event::Code(text) => {
                 push_inline(&mut self.inline_stack, Inline::Text(text.into_string()));
@@ -849,7 +849,7 @@ impl MarkdownParser {
             Event::Rule => self
                 .blocks
                 .push(Block::Paragraph(vec![Inline::Text(String::new())])),
-            Event::Html(_) | Event::TaskListMarker(_) | Event::FootnoteReference(_) => {}
+            _ => {}
         }
     }
 
@@ -859,7 +859,7 @@ impl MarkdownParser {
                 self.inline_stack.push(InlineContainer::Plain(Vec::new()));
                 self.block_stack.push(BlockContext::Paragraph);
             }
-            Tag::Heading(level, _, _) => {
+            Tag::Heading { level, .. } => {
                 self.inline_stack.push(InlineContainer::Plain(Vec::new()));
                 self.block_stack
                     .push(BlockContext::Heading(heading_level_number(*level)));
@@ -894,25 +894,25 @@ impl MarkdownParser {
                 self.block_stack.push(BlockContext::TableCell);
             }
             Tag::Strong => self.inline_stack.push(InlineContainer::Strong(Vec::new())),
-            Tag::Link(_, _, _) => self.inline_stack.push(InlineContainer::Link(Vec::new())),
+            Tag::Link { .. } => self.inline_stack.push(InlineContainer::Link(Vec::new())),
             Tag::Emphasis => self.inline_stack.push(InlineContainer::Plain(Vec::new())),
             _ => self.block_stack.push(BlockContext::Ignored),
         }
     }
 
-    fn handle_end_tag(&mut self, tag: &Tag<'_>) {
+    fn handle_end_tag(&mut self, tag: TagEnd) {
         match tag {
-            Tag::Paragraph => self.finish_paragraph(),
-            Tag::Heading(_, _, _) => self.finish_heading(),
-            Tag::List(_) => self.finish_list(),
-            Tag::Item => self.finish_list_item(),
-            Tag::Table(_) => self.finish_table(),
-            Tag::TableHead => self.finish_table_head(),
-            Tag::TableRow => self.finish_table_row(),
-            Tag::TableCell => self.finish_table_cell(),
-            Tag::Strong => self.finish_strong(),
-            Tag::Link(_, _, _) => self.finish_link(),
-            Tag::Emphasis => self.finish_emphasis(),
+            TagEnd::Paragraph => self.finish_paragraph(),
+            TagEnd::Heading(_) => self.finish_heading(),
+            TagEnd::List(_) => self.finish_list(),
+            TagEnd::Item => self.finish_list_item(),
+            TagEnd::Table => self.finish_table(),
+            TagEnd::TableHead => self.finish_table_head(),
+            TagEnd::TableRow => self.finish_table_row(),
+            TagEnd::TableCell => self.finish_table_cell(),
+            TagEnd::Strong => self.finish_strong(),
+            TagEnd::Link => self.finish_link(),
+            TagEnd::Emphasis => self.finish_emphasis(),
             _ => {
                 self.block_stack.pop();
             }
@@ -1540,12 +1540,10 @@ fn write_pdf(pages: &[PdfPage]) -> Vec<u8> {
     );
 
     let mut content_ids = Vec::with_capacity(page_count);
-    let mut next_content_id = content_start_id;
 
-    for (index, _) in pages.iter().enumerate() {
+    for index in 0..pages.len() {
         let page_id = 3 + index;
-        let content_id = next_content_id;
-        next_content_id += 1;
+        let content_id = content_start_id + index;
         content_ids.push(content_id);
 
         let page_dict = format!(

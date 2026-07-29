@@ -10,8 +10,8 @@
 
 ### Summary
 
-Devops engineer with a bachelor's degree in CS and ~{{total_work_period}} of
-experience across systems, infrastructure and automation over SDLC. I mainly
+Devops engineer with a bachelor's degree in CS and ~{{total_work_period}} years
+of experience across systems, infrastructure and automation over SDLC. I mainly
 act in the devops field: from writing developer pipelines to designing,
 deploying and owning distributed multi-region CI infrastructures.
 

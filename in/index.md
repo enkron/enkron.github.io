@@ -8,9 +8,9 @@ deploying and owning distributed multi-region CI infrastructures.
 In recent years my focus was shifted mainly to platform engineering and running
 Kubernetes on AWS.
 
-I Always try to keep level of technologies awareness up to date. I Also
-periodically read books from old good UNIX/Linux API, data structures,
-algorithms to new projects like k8s, Rust, WASM.
+Always trying to keep technologies awareness level up to date; I periodically
+read books from old good UNIX/Linux API, data structures, algorithms to new
+projects like k8s, Rust, WASM.
 
 At my current workplace I rebuilt the CI platform on AWS EKS driving a
 verification lab of ~500 DUTs.

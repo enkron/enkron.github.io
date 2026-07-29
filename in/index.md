@@ -1,43 +1,35 @@
 # [Hello](/download/cover.pdf)
 
-Devops engineer with a bachelor's degree in CS and {{total_work_period}} of
-experience in some technologies and programming languages. I mainly act in a
-devops field: from automation of routine processes using scripting languages
-like Python and Bash to develop and maintain reliable systems for big data
-processing in cloud platforms (in particular AWS). I also have a great interest
-in systems programming: especially the development in Rust.
+Devops engineer with a bachelor's degree in CS and ~{{total_work_period}} of
+experience across systems, infrastructure and automation over SDLC. I mainly
+act in the devops field: from writing developer pipelines to designing,
+deploying and owning distributed multi-region CI infrastructures.
 
-Always try to keep my level of awareness of technologies up to date, hence I
-periodically read books about old but super important stuff (Linux API, data
-structures, algorithms &c) and new projects as well (Rust, WASM, Kubernetes
-&c). Also aspire to contribute to open source software one day.
+In recent years my focus was shifted mainly to platform engineering and running
+Kubernetes on AWS.
 
-From the software development perspective I try to grab hands on experience by
-develop pet projects (please check my [github](https://github.com/enkron)
-account for examples). Currently I'm digging into the type system, data
-structures and references' lifetimes. And plan to integrate concurrent/async
-programming into my daily activities.
+I Always try to keep level of technologies awareness up to date. I Also
+periodically read books from old good UNIX/Linux API, data structures,
+algorithms to new projects like k8s, Rust, WASM.
 
-In my last work experience I prototyped and implemented CI system using
-Jenkins, Docker Swarm, and HAProxy. Deployed monitoring solution with
-Prometheus, Grafana and Grafana Mimir. Configured alerting with Prometheus
-AlertManager and Slack. Implemented SSO authentication using SAML2.0 and GSuite
-as identity provider.
+At my current workplace I rebuilt the CI platform on AWS EKS driving a
+verification lab of ~500 DUTs.
 
-Prototyped and implemented CI infrastructure POC using terraform as IaC
-solution. The infrastructure consisted of Kubernetes cluster deployed on AWS
-Fargate with Jenkins application as a CI system, AWS PCA for TLS encryption and
-dockerhub as a container registry.
+Migrated every in-cluster workload into GitOps (Argo CD) with Kustomize.
 
-Deployed self-hosted runners for bitbucket pipelines
+Kept infrastructure IaC, observable and deterministic.
 
-Created and refactored bunch of groovy pipelines for developer and tester
-teams.
+Consolidated ingress onto a single Gateway API / Envoy Gateway data plane
 
-And of course my daily duties included monitoring the state of the servers,
-administering and configuring Linux hosts (authentication, logging, cleanup,
-provisioning new VMs and containers, networking problems etc), administering
-Atlassian stack (JIRA, Confluence, Bitbucket).
+Maintained around 30 OCI images for the firmware, FPGA and certification
+toolchains.
 
-Many thanks, \
+Before the EKS platform: built the original CI system on Jenkins, Docker
+Swarm and HAProxy, with the first Prometheus, Grafana and Mimir monitoring
+stack, Slack alerting and self-hosted runners for bitbucket pipelines.
+
+Before that I administered Linux hosts, the Atlassian stack at onsemi.
+Worked in Big Data with Hadoop clusters, CloudFormation and Ansible at EPAM.
+
+Many thanks,\
 Sergei

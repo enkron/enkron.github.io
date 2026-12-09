@@ -168,7 +168,7 @@ mod tests {
         let passphrase = "test-passphrase-12345";
 
         let encrypted = encrypt(plaintext, passphrase).expect("Encryption failed");
-        assert!(!encrypted.is_empty());
+        assert_ne!(encrypted, Vec::<u8>::new());
 
         let decrypted = decrypt(&encrypted, passphrase).expect("Decryption failed");
         assert_eq!(plaintext, decrypted);
